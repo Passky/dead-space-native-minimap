@@ -1,0 +1,33 @@
+# Local publishing notes and packages are never uploaded.
+/nexus/
+/docs/
+
+# Generated mod assets and third-party build dependencies stay local.
+/build/
+/dependencies/
+*.exe
+*.dll
+*.pdb
+*.fbmod
+*.fbproject
+*.ebx
+*.cas
+*.toc
+*.rar
+*.zip
+
+# Runtime investigation data is not part of the public source repository.
+*.log
+*.bin
+*.dmp
+*.json
+*.json.gz
+*.png
+*.jpg
+*.jpeg
+__pycache__/
+*.pyc
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
