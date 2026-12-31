@@ -68,6 +68,11 @@ class BuildMap {
   dynamic anchor=map.MapCenterTransform;dynamic position=anchor.trans;position.x=0.001f;position.y=-0.175f;position.z=0.0f;anchor.trans=position;map.MapCenterTransform=anchor;
   // Use the original map controller and its room/floor/marker assets; no replacement renderer.
   widget.Components.Add(new PointerRef((object)map));
+  // Native recenter reads the selected-objective output before publishing its new value.
+  // Keep its storage bound without feeding the quest-selection UI or changing tracking.
+  dynamic selectionStorage=ById(mini,0xc3);
+  widget.Components.Add(new PointerRef((object)selectionStorage));
+  Append(mr,"PropertyConnections",Property(map,unchecked((int)0x2711aeb7),selectionStorage,Hash("UintValue")));
   dynamic delay=ById(mini,0x177);delay.AutoStart=false;delay.RunOnce=false;delay.Delay=0.25f;
   widget.Components.Add(new PointerRef((object)delay));
   // Poll the player root position, not the camera pose, before deciding to rebuild the route.
@@ -228,7 +233,7 @@ class BuildMap {
   Append(gr,"EventConnections",Event(followState,Hash("OnFalse"),tick,Hash("Pause")));
 
   byte[] globalBytes=SerializeResource(global,"global",globalEntry);am.ModifyEbx(globalEntry.Name,global);
-  var project=new FrostyProject();project.ModSettings.Title="Persistent native map + tracked wayfinder";project.ModSettings.Author="Local";project.ModSettings.Version="0.2.13-trial";project.ModSettings.Category="User Interface";
+  var project=new FrostyProject();project.ModSettings.Title="Persistent native map + tracked wayfinder";project.ModSettings.Author="Local";project.ModSettings.Version="0.2.14-trial";project.ModSettings.Category="User Interface";
   project.ModSettings.Description="Native 3D minimap with the tracked quest wayfinder. Full RIG map unchanged. Keeps native map/effect updates and initializes the route at creation. Native path flashing and some camera-turn sweep may remain.";
   project.Save(Path.Combine(outputDirectory,"PersistentMap.fbproject"));am.ModifyEbx(me.Name,mini,miniBytes);am.ModifyEbx(globalEntry.Name,global,globalBytes);am.ModifyEbx(emitterAdded.Name,emitter,emitterBytes);am.ModifyEbx(effectAdded.Name,effect,effectBytes);project.WriteToMod(Path.Combine(outputDirectory,"PersistentMap.fbmod"),project.ModSettings);
   Console.WriteLine("Saved project and mod.");
