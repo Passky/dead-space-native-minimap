@@ -24,6 +24,7 @@
 *.json.gz
 *.png
 *.jpg
+!/images/1693980_129.jpg
 *.jpeg
 __pycache__/
 *.pyc
