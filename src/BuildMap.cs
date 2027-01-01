@@ -29,11 +29,11 @@ class BuildMap {
  static object Property(object src,int sf,object dst,int tf){dynamic c=TypeLibrary.CreateObject("PropertyConnection");c.Source=new PointerRef(src);c.Target=new PointerRef(dst);c.SourceFieldId=sf;c.TargetFieldId=tf;c.Flags=(uint)2;return c;}
  static object Link(object src,int sf,object dst,int tf){dynamic c=TypeLibrary.CreateObject("LinkConnection");c.Source=new PointerRef(src);c.Target=new PointerRef(dst);c.SourceFieldId=sf;c.TargetFieldId=tf;return c;}
  static void Append(dynamic root,string field,object item){((IList)((object)root).GetType().GetProperty(field).GetValue(root,null)).Add(item);}
- static byte[] SerializeResource(EbxAsset asset,string name,EbxAssetEntry original){
+ static byte[] SerializeResource(EbxAsset asset,string name,EbxAssetEntry original,Dictionary<object,int> appendedArrayDonors=null){
   byte[] b;
   using(var w=EbxBaseWriter.CreateWriter(new MemoryStream(),EbxWriteFlags.DoNotSort)){
    byte[] source;using(var stream=am.GetAsset(original))using(var mem=new MemoryStream()){stream.CopyTo(mem);source=mem.ToArray();}
-   w.WriteAsset(asset,new MemoryStream(source));b=w.ToByteArray();b=HashFix.Repair(source,b,asset,w);
+   w.WriteAsset(asset,new MemoryStream(source));b=w.ToByteArray();b=HashFix.Repair(source,b,asset,w,appendedArrayDonors);
   }
   File.WriteAllBytes(Path.Combine(outputDirectory,name+".ebx"),b);
   Console.WriteLine("Serialized "+name+": "+b.Length+" bytes");
@@ -183,6 +183,73 @@ class BuildMap {
   dynamic locatorConfig=map.LocatorPathConfigData;
   locatorConfig.LocatorEffect=new PointerRef(new EbxImportReference{FileGuid=effect.FileGuid,ClassGuid=effect.RootInstanceGuid});
   map.LocatorPathConfigData=locatorConfig;
+  // Keep conservative render bounds independent of the small HUD icon geometry.
+  // Keep a private mesh/material variation so the full RIG marker remains untouched.
+  var markerEntry=am.GetEbxEntry("Game/UI/Assets/Map/UI_Map_Marker_Icon_PlayerMarker");
+  var marker=am.GetEbx(markerEntry);dynamic markerRoot=marker.RootObject;
+  string markerName="Game/UI/Assets/PersistentMap/PlayerMarker";
+  marker.SetFileGuid(new Guid("92d9b167-bef5-438d-a9dd-382df623dcc8"));
+  markerRoot.SetInstanceGuid(new AssetClassGuid(new Guid("c140c2cd-a65e-49d7-bd20-987c27cfc2f4"),-1));markerRoot.Name=markerName;
+  dynamic markerModel=Find(marker,"StaticModelEntityData");
+  for(int i=0;i<markerModel.PartBoundingBoxes.Count;i++){
+   dynamic box=markerModel.PartBoundingBoxes[i];dynamic lo=box.min;dynamic hi=box.max;
+   lo.x=-5.0f;lo.z=-5.0f;hi.x=5.0f;hi.z=5.0f;box.min=lo;box.max=hi;markerModel.PartBoundingBoxes[i]=box;
+  }
+  var meshEntry=am.GetEbxEntry("game/ui/assets/map/ui_map_marker_icon_playermarker_mesh");
+  var markerMesh=am.GetEbx(meshEntry);dynamic meshRoot=markerMesh.RootObject;
+  string meshName="game/ui/assets/persistentmap/playermarker_mesh";
+  markerMesh.SetFileGuid(new Guid("48b5a763-2f99-4126-8bf8-38108c4697a5"));
+  meshRoot.SetInstanceGuid(new AssetClassGuid(new Guid("51c4be9e-7c42-4b09-87da-35d4b35bccb1"),-1));meshRoot.Name=meshName;
+  var resEntry=am.GetResEntry((ulong)meshRoot.MeshSetResource);
+  byte[] meshBytes;using(var stream=am.GetRes(resEntry))using(var mem=new MemoryStream()){stream.CopyTo(mem);meshBytes=mem.ToArray();}
+  Guid originalChunk=new Guid(meshBytes.Skip(0x11c).Take(16).ToArray());
+  byte[] vertices;using(var stream=am.GetChunk(am.GetChunkEntry(originalChunk)))using(var mem=new MemoryStream()){stream.CopyTo(mem);vertices=mem.ToArray();}
+  for(int i=0;i<4;i++)foreach(int vertexOffset in new[]{i*8,i*8+4}){
+   // Half4 stores 5/3 as 0x3eab; retain conservative bounds for render admission.
+   ushort original=BitConverter.ToUInt16(vertices,vertexOffset);
+   if((original&0x7fff)!=0x3d00)throw new InvalidDataException("Unexpected marker position encoding");
+   Array.Copy(BitConverter.GetBytes((ushort)((original&0x8000)|0x3eab)),0,vertices,vertexOffset,2);
+  }
+  int[] meshBundles=meshEntry.EnumerateBundles().ToArray();
+  Guid enlargedChunk=am.AddChunk(vertices,new Guid("e51bbfc5-7fa4-4366-bce6-a40a21bc8e6f"),null,meshBundles);
+  Array.Copy(enlargedChunk.ToByteArray(),0,meshBytes,0x11c,16);
+  foreach(int start in new[]{0,0x240})foreach(int boundOffset in new[]{0,8,16,24}){
+   float value=BitConverter.ToSingle(meshBytes,start+boundOffset);
+   if(Math.Abs(value)!=1.25f)throw new InvalidDataException("Unexpected marker mesh bounds");
+   Array.Copy(BitConverter.GetBytes(value*4.0f),0,meshBytes,start+boundOffset,4);
+  }
+  var enlargedRes=am.AddRes(meshName,(ResourceType)resEntry.ResType,resEntry.ResMeta,meshBytes,meshBundles);
+  meshRoot.MeshSetResource=new ResourceRef(enlargedRes.ResRid);
+  byte[] markerMeshBytes=SerializeResource(markerMesh,"player-marker-mesh",meshEntry);
+  var markerMeshAdded=am.AddEbx(meshName,markerMesh,meshBundles);
+  markerMeshAdded.ModifiedEntry.DependentAssets.AddRange(markerMesh.Dependencies);
+  markerMeshAdded.LinkedAssets.Add(enlargedRes);enlargedRes.LinkedAssets.Add(am.GetChunkEntry(enlargedChunk));
+  markerModel.Mesh=new PointerRef(new EbxImportReference{FileGuid=markerMesh.FileGuid,ClassGuid=markerMesh.RootInstanceGuid});
+  byte[] markerBytes=SerializeResource(marker,"player-marker",markerEntry);
+  var markerAdded=am.AddEbx(markerName,marker,orig.EnumerateBundles().ToArray());
+  markerAdded.ModifiedEntry.DependentAssets.AddRange(marker.Dependencies);
+  dynamic playerConfig=map.PlayerMarkerConfig;
+  playerConfig.MarkerBlueprint=new PointerRef(new EbxImportReference{FileGuid=marker.FileGuid,ClassGuid=marker.RootInstanceGuid});map.PlayerMarkerConfig=playerConfig;
+  var variationEntry=am.GetEbxEntry("game/levels/root/ishimura_connected/MeshVariationDb_Win32");
+  var variations=am.GetEbx(variationEntry);dynamic variationRoot=variations.RootObject;
+  dynamic originalVariation=((IList)variationRoot.Entries).Cast<object>().First(x=>{
+   PointerRef reference=((dynamic)x).Mesh;return reference.Type==PointerRefType.External && reference.External.FileGuid==meshEntry.Guid;
+  });
+  dynamic enlargedVariation=TypeLibrary.CreateObject("MeshVariationDatabaseEntry");
+  enlargedVariation.Mesh=new PointerRef(new EbxImportReference{FileGuid=markerMesh.FileGuid,ClassGuid=markerMesh.RootInstanceGuid});
+  enlargedVariation.VariationAssetNameHash=originalVariation.VariationAssetNameHash;
+  enlargedVariation.SubVariationNameHash=originalVariation.SubVariationNameHash;enlargedVariation.DisableOccluder=originalVariation.DisableOccluder;
+  foreach(dynamic originalMaterial in originalVariation.Materials){
+   dynamic material=TypeLibrary.CreateObject("MeshVariationDatabaseMaterial");
+   PointerRef reference=originalMaterial.Material;
+   material.Material=new PointerRef(new EbxImportReference{FileGuid=markerMesh.FileGuid,ClassGuid=reference.External.ClassGuid});
+   material.MaterialVariation=originalMaterial.MaterialVariation;
+   material.SurfaceShaderGuid=originalMaterial.SurfaceShaderGuid;material.SurfaceShaderId=originalMaterial.SurfaceShaderId;
+   enlargedVariation.Materials.Add(material);
+  }
+  variationRoot.Entries.Add(enlargedVariation);
+  byte[] variationBytes=SerializeResource(variations,"player-marker-variations",variationEntry,new Dictionary<object,int>{{(object)enlargedVariation,((IList)variationRoot.Entries).IndexOf((object)originalVariation)}});am.ModifyEbx(variationEntry.Name,variations);
+  Console.WriteLine("Private marker geometry: chunk="+enlargedChunk+" resource="+enlargedRes.ResRid.ToString("X16"));
   byte[] miniBytes=SerializeResource(mini,"minimap",orig);
   var me=am.AddEbx(miniName,mini,orig.EnumerateBundles().ToArray());
   me.ModifiedEntry.DependentAssets.AddRange(mini.Dependencies);
@@ -233,9 +300,9 @@ class BuildMap {
   Append(gr,"EventConnections",Event(followState,Hash("OnFalse"),tick,Hash("Pause")));
 
   byte[] globalBytes=SerializeResource(global,"global",globalEntry);am.ModifyEbx(globalEntry.Name,global);
-  var project=new FrostyProject();project.ModSettings.Title="Persistent native map + tracked wayfinder";project.ModSettings.Author="Local";project.ModSettings.Version="0.2.14-trial";project.ModSettings.Category="User Interface";
-  project.ModSettings.Description="Native 3D minimap with the tracked quest wayfinder. Full RIG map unchanged. Keeps native map/effect updates and initializes the route at creation. Native path flashing and some camera-turn sweep may remain.";
-  project.Save(Path.Combine(outputDirectory,"PersistentMap.fbproject"));am.ModifyEbx(me.Name,mini,miniBytes);am.ModifyEbx(globalEntry.Name,global,globalBytes);am.ModifyEbx(emitterAdded.Name,emitter,emitterBytes);am.ModifyEbx(effectAdded.Name,effect,effectBytes);project.WriteToMod(Path.Combine(outputDirectory,"PersistentMap.fbmod"),project.ModSettings);
+  var project=new FrostyProject();project.ModSettings.Title="Persistent native map + tracked wayfinder";project.ModSettings.Author="Local";project.ModSettings.Version="0.2.22-trial";project.ModSettings.Category="User Interface";
+  project.ModSettings.Description="Native player marker with small private vertex geometry and conservative render bounds. The map owns position, heading and lifetime. Preserves selected-objective output storage and locator updates. Native path flashing and some camera-turn sweep may remain.";
+  project.Save(Path.Combine(outputDirectory,"PersistentMap.fbproject"));am.ModifyEbx(me.Name,mini,miniBytes);am.ModifyEbx(globalEntry.Name,global,globalBytes);am.ModifyEbx(emitterAdded.Name,emitter,emitterBytes);am.ModifyEbx(effectAdded.Name,effect,effectBytes);am.ModifyEbx(variationEntry.Name,variations,variationBytes);am.ModifyEbx(markerAdded.Name,marker,markerBytes);am.ModifyEbx(markerMeshAdded.Name,markerMesh,markerMeshBytes);project.WriteToMod(Path.Combine(outputDirectory,"PersistentMap.fbmod"),project.ModSettings);
   Console.WriteLine("Saved project and mod.");
  }catch(Exception e){Console.WriteLine(e);Environment.ExitCode=1;}}
 }

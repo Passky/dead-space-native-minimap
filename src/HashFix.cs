@@ -8,7 +8,7 @@ class HashFix {
    int na=I(xx),nb=I(xx+4);for(int i=0;i<na;i++){int q=xx+8+i*16;Arrays.Add(Start+I(q),q);}for(int i=0;i<nb;i++){int q=xx+8+na*16+i*16;Boxes.Add(Start+I(q),q);}
   }
  }
- static Data oldData,newData;static MethodInfo getClass;static object writer;static HashSet<int> fixedArrays,fixedBoxes;
+ static Data oldData,newData;static MethodInfo getClass;static object writer;static HashSet<int> fixedArrays,fixedBoxes;static Dictionary<object,int> arrayDonors;
  static void Put(int p,uint value){Buffer.BlockCopy(BitConverter.GetBytes(value),0,newData.Bytes,p,4);}
  static EbxClass Class(Type t){return (EbxClass)getClass.Invoke(writer,new object[]{t});}
  static void Walk(object value,int a,int b){
@@ -22,7 +22,15 @@ class HashFix {
     int newRow=newData.Arrays[ob];
     if(!oldData.Arrays.ContainsKey(oa))throw new InvalidDataException("New array type has no original descriptor: "+value.GetType().Name+"."+p.Name);
     int oldRow=oldData.Arrays[oa];Put(newRow+8,oldData.U(oldRow+8));fixedArrays.Add(newRow);
-    if(m.ArrayType==EbxFieldType.Struct){int stride=Class(list[0].GetType()).Size;int count=Math.Min(list.Count,oldData.I(oldRow+4));for(int i=0;i<count;i++)Walk(list[i],oa+i*stride,ob+i*stride);}
+    if(m.ArrayType==EbxFieldType.Struct){
+     int stride=Class(list[0].GetType()).Size;int oldCount=oldData.I(oldRow+4);
+     for(int i=0;i<list.Count;i++){
+      int donor=i;
+      // Appended clones need an explicit source element for nested array descriptors.
+      if(i>=oldCount && (arrayDonors==null || !arrayDonors.TryGetValue(list[i],out donor)))continue;
+      Walk(list[i],oa+donor*stride,ob+i*stride);
+     }
+    }
    }
    else if(m.Type==EbxFieldType.BoxedValueRef){
     BoxedValueRef box=(BoxedValueRef)v;if(box.Value==null)continue;
@@ -33,7 +41,8 @@ class HashFix {
    }
   }
  }
- public static byte[] Repair(byte[] original,byte[] changed,EbxAsset asset,EbxBaseWriter w){
+ public static byte[] Repair(byte[] original,byte[] changed,EbxAsset asset,EbxBaseWriter w,Dictionary<object,int> appendedArrayDonors=null){
+  arrayDonors=appendedArrayDonors;
   oldData=new Data(original);newData=new Data(changed);writer=w;getClass=w.GetType().GetMethod("GetClass",BindingFlags.NonPublic|BindingFlags.Instance,null,new Type[]{typeof(Type)},null);fixedArrays=new HashSet<int>();fixedBoxes=new HashSet<int>();
   var objects=asset.Objects.ToList();for(int i=0;i<objects.Count;i++){
    int id=((AssetClassGuid)((dynamic)objects[i]).GetInstanceGuid()).InternalId;if(i==0)id=0;
