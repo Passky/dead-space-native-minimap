@@ -107,7 +107,15 @@ class BuildMap {
   Append(mr,"EventConnections",Event(widget,unchecked((int)0xda9d6198),map,unchecked((int)0x23c54b0c)));
   // Visibility is a current native state, not a latch reset by individual menu exits.
   // Keep this observer alive while hidden so it can see gameplay resume.
-  dynamic flow=ById(mini,0xfe);
+  // Native tram-state changes release the old scene before rebuilding its marker parent.
+  // Keep that lifecycle input separate from the gameplay visibility channel.
+  dynamic tram=ById(mini,0xfe);
+  widget.Components.Add(new PointerRef((object)tram));
+  Append(mr,"PropertyConnections",Property(tram,Hash("IsInTram"),map,Hash("IsInTram")));
+  dynamic flow=New("SchematicChannelEntityData",1013);
+  flow.Flags=tram.Flags;flow.Realm=tram.Realm;flow.IsGlobalChannel=tram.IsGlobalChannel;
+  flow.Enabled=tram.Enabled;flow.InputPropertiesEnabled=tram.InputPropertiesEnabled;
+  mini.AddObject(flow);
   var flowAsset=am.GetEbx("Game/UI/Channels/SC_MenuFlow");
   flow.Channel=new PointerRef(new EbxImportReference{FileGuid=flowAsset.FileGuid,ClassGuid=flowAsset.RootInstanceGuid});
   flow.OutputProperties.Clear();foreach(int index in new[]{0,1,4,5,6,7,8,9})flow.OutputProperties.Add(index);
@@ -250,7 +258,7 @@ class BuildMap {
   variationRoot.Entries.Add(enlargedVariation);
   byte[] variationBytes=SerializeResource(variations,"player-marker-variations",variationEntry,new Dictionary<object,int>{{(object)enlargedVariation,((IList)variationRoot.Entries).IndexOf((object)originalVariation)}});am.ModifyEbx(variationEntry.Name,variations);
   Console.WriteLine("Private marker geometry: chunk="+enlargedChunk+" resource="+enlargedRes.ResRid.ToString("X16"));
-  byte[] miniBytes=SerializeResource(mini,"minimap",orig);
+  byte[] miniBytes=SerializeResource(mini,"minimap",orig,new Dictionary<object,int>{{(object)flow,0xfe}});
   var me=am.AddEbx(miniName,mini,orig.EnumerateBundles().ToArray());
   me.ModifiedEntry.DependentAssets.AddRange(mini.Dependencies);
   var globalEntry=am.GetEbxEntry("Game/UI/Prefabs/LPF_UI_Menu_Global");var global=am.GetEbx(globalEntry);dynamic gr=global.RootObject;
@@ -300,8 +308,8 @@ class BuildMap {
   Append(gr,"EventConnections",Event(followState,Hash("OnFalse"),tick,Hash("Pause")));
 
   byte[] globalBytes=SerializeResource(global,"global",globalEntry);am.ModifyEbx(globalEntry.Name,global);
-  var project=new FrostyProject();project.ModSettings.Title="Persistent native map + tracked wayfinder";project.ModSettings.Author="Local";project.ModSettings.Version="0.2.22-trial";project.ModSettings.Category="User Interface";
-  project.ModSettings.Description="Native player marker with small private vertex geometry and conservative render bounds. The map owns position, heading and lifetime. Preserves selected-objective output storage and locator updates. Native path flashing and some camera-turn sweep may remain.";
+  var project=new FrostyProject();project.ModSettings.Title="Persistent native map + tracked wayfinder";project.ModSettings.Author="Local";project.ModSettings.Version="0.2.23-trial";project.ModSettings.Category="User Interface";
+  project.ModSettings.Description="Native player marker with small private vertex geometry and conservative render bounds. The map owns position, heading and lifetime. Preserves native tram scene lifecycle, selected-objective output storage and locator updates. Native path flashing and some camera-turn sweep may remain.";
   project.Save(Path.Combine(outputDirectory,"PersistentMap.fbproject"));am.ModifyEbx(me.Name,mini,miniBytes);am.ModifyEbx(globalEntry.Name,global,globalBytes);am.ModifyEbx(emitterAdded.Name,emitter,emitterBytes);am.ModifyEbx(effectAdded.Name,effect,effectBytes);am.ModifyEbx(variationEntry.Name,variations,variationBytes);am.ModifyEbx(markerAdded.Name,marker,markerBytes);am.ModifyEbx(markerMeshAdded.Name,markerMesh,markerMeshBytes);project.WriteToMod(Path.Combine(outputDirectory,"PersistentMap.fbmod"),project.ModSettings);
   Console.WriteLine("Saved project and mod.");
  }catch(Exception e){Console.WriteLine(e);Environment.ExitCode=1;}}

@@ -46,6 +46,8 @@ class HashFix {
   oldData=new Data(original);newData=new Data(changed);writer=w;getClass=w.GetType().GetMethod("GetClass",BindingFlags.NonPublic|BindingFlags.Instance,null,new Type[]{typeof(Type)},null);fixedArrays=new HashSet<int>();fixedBoxes=new HashSet<int>();
   var objects=asset.Objects.ToList();for(int i=0;i<objects.Count;i++){
    int id=((AssetClassGuid)((dynamic)objects[i]).GetInstanceGuid()).InternalId;if(i==0)id=0;
+   // Appended entities with arrays need the matching original entity's descriptors.
+   int donor;if(id>=oldData.Objects.Count && arrayDonors!=null && arrayDonors.TryGetValue(objects[i],out donor))id=donor;
    if(id<0||id>=oldData.Objects.Count)continue;
    Walk(objects[i],oldData.Objects[id],newData.Objects[i]);
   }
